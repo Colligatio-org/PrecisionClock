@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -20,7 +21,7 @@ using namespace Gdiplus;
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "advapi32.lib")
 
-#define APP_VERSION L"v2.0.0-rc1"
+#define APP_VERSION L"v2.0.1"
 #define HOTKEY_TOGGLE 1
 #define WM_TRAYICON (WM_APP + 1)
 #define WM_NTP_DONE (WM_APP + 2)
@@ -80,7 +81,7 @@ using namespace Gdiplus;
 #define TIMER_SETTINGS_RTT 100
 
 const char* HELP_TEXT_EN =
-        "=== PrecisionClock v2.0.0-rc1 ===\n\n"
+        "=== PrecisionClock v2.0.1 ===\n\n"
         "Commands:\n"
         "  PrecisionClock --help      Show this help\n"
         "  PrecisionClock --version   Show version\n"
@@ -519,7 +520,7 @@ NtpResult sources[3] = {
 };
 HANDLE threads[3];
 for (int i = 0; i < 3; i++) threads[i] = CreateThread(NULL, 0, NtpQueryThread, &sources[i], 0, NULL);
-WaitForMultipleObjects(3, threads, TRUE, NTP_TIMEOUT_MS + 200);
+WaitForMultipleObjects(3, threads, TRUE, INFINITE);
 for (int i = 0; i < 3; i++) if(threads[i]) CloseHandle(threads[i]);
 
 ULONGLONG validTimes[3]; DWORD validRtts[3]; int count = 0;
@@ -604,26 +605,30 @@ int GetLocalTzOffset() {
     return bias / 60;
 }
 
+static int NormMin(int m) { m %= 1440; if (m < 0) m += 1440; return m; }
+
 BOOL DoTimezoneConversion(int argc, LPWSTR* argv) {
     if (argc < 3) return FALSE;
     SYSTEMTIME stNow; GetLocalTime(&stNow);
+    SYSTEMTIME stUtc; GetSystemTime(&stUtc);
+    int localOffsetMin = GetLocalTzOffset() * 60;
     if (argc == 3 && wcsicmp(argv[1], L"time") == 0) {
         wchar_t* tzStr = argv[2];
-        if (wcsncmp(tzStr, L"GMT", 3) == 0 || wcsncmp(tzStr, L"UTC", 3) == 0) {
+        if (_wcsnicmp(tzStr, L"GMT", 3) == 0 || _wcsnicmp(tzStr, L"UTC", 3) == 0) {
             int sign = (tzStr[3] == '-') ? -1 : 1;
             int h = _wtoi(tzStr + ((tzStr[3] == '+' || tzStr[3] == '-') ? 4 : 3));
             char out[128]; char tz_utf8[64];
             WideCharToMultiByte(CP_UTF8, 0, tzStr, -1, tz_utf8, 64, NULL, NULL);
-            sprintf(out, "%02d:%02d %s\n", (stNow.wHour + h + 24) % 24, stNow.wMinute, tz_utf8);
+            int total = NormMin(stNow.wHour * 60 + stNow.wMinute - localOffsetMin + sign * h * 60);
+            sprintf(out, "%02d:%02d %s\n", total / 60, total % 60, tz_utf8);
             printf("%s", out); fflush(stdout); return TRUE;
         }
         wchar_t* winTz = (wchar_t*)MapAliasToWinTz(tzStr);
-        int offset = GetRealTzOffset(winTz, &stNow);
+        int offset = GetRealTzOffset(winTz, &stUtc);
         if (offset == 999) return FALSE;
-        int localOffset = GetLocalTzOffset() * 60;
-        int totalMin = stNow.wHour * 60 + stNow.wMinute - localOffset + offset;
-        int targetHour = (totalMin / 60) % 24; if (targetHour < 0) targetHour += 24;
-        int targetMin = totalMin % 60; if (targetMin < 0) targetMin += 60;
+        int totalMin = NormMin(stNow.wHour * 60 + stNow.wMinute - localOffsetMin + offset);
+        int targetHour = totalMin / 60;
+        int targetMin = totalMin % 60;
         char out[128]; char tz_utf8[64];
         WideCharToMultiByte(CP_UTF8, 0, tzStr, -1, tz_utf8, 64, NULL, NULL);
         sprintf(out, "%02d:%02d %s\n", targetHour, targetMin, tz_utf8);
@@ -641,24 +646,24 @@ BOOL DoTimezoneConversion(int argc, LPWSTR* argv) {
 
     int offsetFromMin = GetLocalTzOffset() * 60;
     if (fromTz != NULL) {
-        if (wcsncmp(fromTz, L"GMT", 3) == 0 || wcsncmp(fromTz, L"UTC", 3) == 0) {
+        if (_wcsnicmp(fromTz, L"GMT", 3) == 0 || _wcsnicmp(fromTz, L"UTC", 3) == 0) {
             int sign = (fromTz[3] == '-') ? -1 : 1;
             offsetFromMin = sign * _wtoi(fromTz + ((fromTz[3] == '+' || fromTz[3] == '-') ? 4 : 3)) * 60;
         } else {
-            offsetFromMin = GetRealTzOffset((wchar_t*)MapAliasToWinTz(fromTz), &stNow);
+            offsetFromMin = GetRealTzOffset((wchar_t*)MapAliasToWinTz(fromTz), &stUtc);
             if (offsetFromMin == 999) return FALSE;
         }
     }
     int offsetToMin = 0;
-    if (wcsncmp(toTz, L"GMT", 3) == 0 || wcsncmp(toTz, L"UTC", 3) == 0) {
+    if (_wcsnicmp(toTz, L"GMT", 3) == 0 || _wcsnicmp(toTz, L"UTC", 3) == 0) {
         int sign = (toTz[3] == '-') ? -1 : 1;
         offsetToMin = sign * _wtoi(toTz + ((toTz[3] == '+' || toTz[3] == '-') ? 4 : 3)) * 60;
     } else {
-        offsetToMin = GetRealTzOffset((wchar_t*)MapAliasToWinTz(toTz), &stNow);
+        offsetToMin = GetRealTzOffset((wchar_t*)MapAliasToWinTz(toTz), &stUtc);
         if (offsetToMin == 999) return FALSE;
     }
     int totalMin = 0; BOOL isNow = FALSE;
-    if (wcsicmp(timeStr, L"now") == 0) { isNow = TRUE; totalMin = stNow.wHour * 60 + stNow.wMinute; }
+    if (wcsicmp(timeStr, L"now") == 0) { isNow = TRUE; totalMin = stNow.wHour * 60 + stNow.wMinute - localOffsetMin + offsetFromMin; }
     else {
         int hour = 0, min = 0, isPM = 0;
         if (wcsstr(timeStr, L"pm") || wcsstr(timeStr, L"PM") || wcsstr(timeStr, L"p.m.")) isPM = 1;
@@ -1164,6 +1169,18 @@ case ID_TRAY_EXIT: DestroyWindow(hwnd); break;
 SaveConfig(); Render();
 }
 
+#include <stdarg.h>
+
+static void DebugLog(const char* fmt, ...) {
+    char buf[1024];
+    va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
+    wchar_t path[MAX_PATH]; GetModuleFileNameW(NULL, path, MAX_PATH);
+    wchar_t* slash = wcsrchr(path, L'\\'); if (slash) *(slash + 1) = 0;
+    wcscat(path, L"PrecisionClock.log");
+    HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, buf, (DWORD)strlen(buf), &w, NULL); CloseHandle(h); }
+}
+
 void InitTray(HWND hwnd) {
 memset(&g_nid, 0, sizeof(g_nid));
 g_nid.cbSize = sizeof(g_nid);
@@ -1176,12 +1193,14 @@ HINSTANCE hInst = (HINSTANCE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE);
 g_nid.hIcon = (HICON)LoadImageW(hInst, L"IDI_ICON1", IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
 if (!g_nid.hIcon) g_nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
 
-wcscpy_s(g_nid.szTip, 128, g_lang->title); // 修复：wndTitle 改为 title
-Shell_NotifyIconW(NIM_ADD, &g_nid);
+wcscpy_s(g_nid.szTip, 128, g_lang->title);
+BOOL ok = Shell_NotifyIconW(NIM_ADD, &g_nid);
+DebugLog("InitTray hwnd=%p hInst=%p icon=%p ok=%d err=%lu\n", (void*)hwnd, (void*)hInst, (void*)g_nid.hIcon, (int)ok, GetLastError());
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 switch (msg) {
+case WM_APP + 10: InitTray(hwnd); break;
 case WM_NTP_DONE:
 if (g_hSettingsWnd && IsWindow(g_hSettingsWnd)) UpdateStatusText(g_hSettingsWnd);
 Render(); break;
@@ -1254,7 +1273,7 @@ return 0;
 
 void RunShell() {
     char input[256];
-    printf("PrecisionClock v2.0.0-rc1 Interactive Shell\n");
+    printf("PrecisionClock v2.0.1 Interactive Shell\n");
     printf("Type 'help' for commands, 'exit' to quit.\n\n");
     while (true) {
         printf("PrecisionClock> "); fflush(stdout);
@@ -1265,7 +1284,7 @@ void RunShell() {
 
         if (_stricmp(input, "exit") == 0 || _stricmp(input, "quit") == 0) break;
         else if (_stricmp(input, "help") == 0 || _stricmp(input, "--help") == 0) { printf("%s\n", HELP_TEXT_EN); continue; }
-        else if (_stricmp(input, "version") == 0 || _stricmp(input, "--version") == 0) { printf("PrecisionClock v2.0.0-rc1\n\n"); continue; }
+        else if (_stricmp(input, "version") == 0 || _stricmp(input, "--version") == 0) { printf("PrecisionClock v2.0.1\n\n"); continue; }
 
         wchar_t winput[256]; mbstowcs(winput, input, 256);
         int argc = 0; wchar_t* argv[32]; wchar_t* context = NULL;
@@ -1284,6 +1303,7 @@ void RunShell() {
 }
 
 int main(int argc, char* argv[]) {
+    DebugLog("main start argc=%d\n", argc);
     LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
 
     if (argc > 1) {
@@ -1291,7 +1311,20 @@ int main(int argc, char* argv[]) {
             if (wcscmp(wargv[i], L"--help") == 0 || wcscmp(wargv[i], L"-h") == 0) {
                 printf("%s\n", HELP_TEXT_EN); fflush(stdout); LocalFree(wargv); return 0;
             } else if (wcscmp(wargv[i], L"--version") == 0 || wcscmp(wargv[i], L"-v") == 0) {
-                printf("PrecisionClock v2.0.0-rc1\n"); fflush(stdout); LocalFree(wargv); return 0;
+                printf("PrecisionClock v2.0.1\n"); fflush(stdout); LocalFree(wargv); return 0;
+            }
+        }
+
+        for (int i = 1; i < argc; i++) {
+            if (wcscmp(wargv[i], L"--quit") == 0) {
+                HWND old = FindWindowW(L"PrecisionClockWnd", NULL);
+                if (old) {
+                    COPYDATASTRUCT cds = {0}; cds.dwData = 1;
+                    cds.cbData = (DWORD)((wcslen(GetCommandLineW()) + 1) * sizeof(wchar_t));
+                    cds.lpData = (PVOID)GetCommandLineW();
+                    SendMessageW(old, WM_COPYDATA, 0, (LPARAM)&cds);
+                }
+                LocalFree(wargv); return 0;
             }
         }
 
@@ -1402,6 +1435,7 @@ int main(int argc, char* argv[]) {
     if (g_is_locked) exStyle |= WS_EX_TRANSPARENT;
 
     g_hwnd = CreateWindowExW(exStyle, wc.lpszClassName, L"Precision Clock", WS_POPUP, g_config.winX, g_config.winY, g_config.width, g_config.height, NULL, NULL, hInstance, NULL);
+    DebugLog("CreateWindowEx => %p err=%lu\n", (void*)g_hwnd, GetLastError());
 
     ApplyWindowStyles();
     InitTray(g_hwnd);

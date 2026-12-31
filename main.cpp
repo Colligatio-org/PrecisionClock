@@ -23,7 +23,7 @@
 #include <vector>
 #include <algorithm>
 
-#define APP_VERSION "v2.1.1"
+#define APP_VERSION "v2.1.2"
 #define NTP_TIMEOUT_MS 800
 #define NTP_TO_UNIX_SEC 2208988800ULL
 #define HOTKEY_MOD (ControlMask | Mod1Mask)
@@ -368,11 +368,10 @@ static void* ntp_worker(void*) {
     return NULL;
 }
 
-static void start_ntp_sync(bool detached) {
+static void start_ntp_sync(bool) {
     pthread_t th;
     if (pthread_create(&th, NULL, ntp_worker, NULL) == 0) {
-        if (detached) pthread_detach(th);
-        else pthread_detach(th);
+        pthread_detach(th);
     }
 }
 
